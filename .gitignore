@@ -4,3 +4,4 @@ run.bat
 __pycache__
 app.db
 uploaded.db
+.env
