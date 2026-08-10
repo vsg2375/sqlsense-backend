@@ -40,6 +40,7 @@ from formatter import format_result
 
 # ── Paths ─────────────────────────────────────────────────────────────────────
 UPLOADED_DB_PATH = os.path.join(BASE_DIR, "uploaded.db")
+DEMO_DB_PATH     = os.path.join(BASE_DIR, "demo.db")
 
 app = FastAPI(
     title="SQLSense API",
@@ -243,6 +244,48 @@ def remove_uploaded_db():
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Could not remove uploaded.db: {e}")
     return {"message": "Uploaded database removed. Please upload a new database to continue."}
+
+
+@app.post("/demo", tags=["meta"])
+def load_demo():
+    """
+    Load the built-in demo database (company HR + projects).
+    No file upload needed — works instantly.
+    Sets uploaded.db to a copy of demo.db.
+    """
+    if not os.path.exists(DEMO_DB_PATH):
+        raise HTTPException(
+            status_code=404,
+            detail="demo.db not found on server. Make sure demo.db is in the backend folder."
+        )
+    try:
+        # Copy demo.db → uploaded.db so it goes through the same code path
+        set_uploaded_database(None)
+        shutil.copy2(DEMO_DB_PATH, UPLOADED_DB_PATH)
+        set_uploaded_database(UPLOADED_DB_PATH)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Could not load demo database: {e}")
+
+    try:
+        schema     = get_schema_string(with_samples=False)
+        table_names = get_table_names()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Demo loaded but schema parse failed: {e}")
+
+    return {
+        "message":     "Demo database loaded — company HR & projects data.",
+        "tables":      table_names,
+        "table_count": len(table_names),
+        "schema":      schema,
+        "demo_questions": [
+            "Who are the top 5 highest paid employees?",
+            "Show total salary cost by department",
+            "Which projects are currently active?",
+            "Who has the highest average performance rating?",
+            "Show headcount per department",
+            "Which employees work on more than one project?",
+        ]
+    }
 
 
 @app.get("/suggest", tags=["meta"])
