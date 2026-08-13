@@ -278,12 +278,12 @@ def load_demo():
         "table_count": len(table_names),
         "schema":      schema,
         "demo_questions": [
-            "Who are the top 5 highest paid employees?",
-            "Show total salary cost by department",
-            "Which projects are currently active?",
-            "Who has the highest average performance rating?",
-            "Show headcount per department",
-            "Which employees work on more than one project?",
+            "Top 5 highest paid employees?",
+            "Total salary cost by department",
+            "Which projects are active?",
+            "Average performance rating per employee",
+            "How many employees per department?",
+            "Employees assigned to multiple projects",
         ]
     }
 

@@ -5,7 +5,7 @@ import re
 import time
 import requests
 
-GEMINI_MODEL = "gemini-2.5-flash"
+GEMINI_MODEL = "gemini-3.1-flash-lite"
 
 def _get_url() -> str:
     key = os.environ.get("GEMINI_API_KEY", "")
@@ -57,8 +57,8 @@ SQL: SELECT o.order_id, c.name, o.total_amount, o.ordered_at, o.status
 def _call_gemini(
     prompt: str,
     temperature: float = 0.1,
-    max_tokens: int = 512,
-    _retry: bool = True,
+    max_tokens: int = 1024,
+    _attempt: int = 1,
 ) -> str:
     api_key = os.environ.get("GEMINI_API_KEY", "")
     if not api_key:
@@ -90,13 +90,14 @@ def _call_gemini(
         raise RuntimeError(f"Could not reach Gemini API: {e}")
 
     if response.status_code == 429:
-        if _retry:
-            print("[gemini] Rate limited — waiting 20s and retrying once...")
-            time.sleep(20)
-            return _call_gemini(prompt, temperature, max_tokens, _retry=False)
+        if _attempt <= 3:
+            wait = _attempt * 30   # 30s, 60s, 90s
+            print(f"[gemini] Rate limited (429) — waiting {wait}s then retrying (attempt {_attempt}/3)...")
+            time.sleep(wait)
+            return _call_gemini(prompt, temperature, max_tokens, _attempt=_attempt + 1)
         raise RuntimeError(
-            "Gemini rate limit hit (15 req/min on free tier). "
-            "Wait a minute and try again."
+            "Gemini rate limit hit. Tried 3 times with backoff. "
+            "Wait a few minutes and try again."
         )
 
     if response.status_code != 200:
@@ -160,7 +161,7 @@ QUESTION: {question}
 
 SQL QUERY:"""
 
-    return _extract_sql(_call_gemini(prompt, temperature=0.05))
+    return _extract_sql(_call_gemini(prompt, temperature=0.05, max_tokens=1024))
 
 
 def correct_sql(schema: str, question: str, bad_sql: str, error: str, attempt: int = 1) -> str:
@@ -186,7 +187,7 @@ Return ONLY the corrected raw SQL — no explanation, no fences.
 
 CORRECTED SQL:"""
 
-    return _extract_sql(_call_gemini(prompt, temperature=0.1))
+    return _extract_sql(_call_gemini(prompt, temperature=0.1, max_tokens=1024))
 
 
 def suggest_questions(schema: str, n: int = 6) -> list[str]:
