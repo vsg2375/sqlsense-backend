@@ -5,8 +5,7 @@ import re
 import time
 import requests
 
-GEMINI_MODEL = "gemini-3.1-flash-lite"
-
+GEMINI_MODEL = "gemini-2.5-flash"
 def _get_url() -> str:
     key = os.environ.get("GEMINI_API_KEY", "")
     return (
@@ -190,7 +189,7 @@ CORRECTED SQL:"""
     return _extract_sql(_call_gemini(prompt, temperature=0.1, max_tokens=1024))
 
 
-def suggest_questions(schema: str, n: int = 6) -> list[str]:
+def suggest_questions(schema: str, n: int = 3) -> list[str]:
     prompt = f"""You are helping users explore an e-commerce SQLite database.
 
 DATABASE SCHEMA:

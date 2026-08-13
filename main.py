@@ -294,7 +294,7 @@ def suggest_endpoint():
     _require_uploaded_db()
     try:
         schema = get_schema_string()
-        return {"suggestions": suggest_questions(schema, n=6)}
+        return {"suggestions": suggest_questions(schema, n=3)}
     except Exception as e:
         return {"suggestions": [], "warning": str(e)}
 
