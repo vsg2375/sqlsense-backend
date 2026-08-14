@@ -1,6 +1,5 @@
 .env
 run.bat
-*.db
 __pycache__
 app.db
 uploaded.db

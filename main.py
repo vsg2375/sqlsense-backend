@@ -34,8 +34,8 @@ from db import (
     has_uploaded_database,
     BASE_DIR,
 )
-from schema_parser import get_schema_string, get_schema_with_samples, get_table_names
-from gemini import generate_sql, correct_sql, suggest_questions
+from schema_parser import get_schema_string, get_schema_with_samples, get_table_names, get_suggestions
+from gemini import generate_sql, correct_sql
 from formatter import format_result
 
 # ── Paths ─────────────────────────────────────────────────────────────────────
@@ -231,6 +231,7 @@ async def upload_db(file: UploadFile = File(...)):
         "tables":      table_names,
         "table_count": len(table_names),
         "schema":      schema,
+        "suggestions": get_suggestions(n=3),
     }
 
 
@@ -277,24 +278,16 @@ def load_demo():
         "tables":      table_names,
         "table_count": len(table_names),
         "schema":      schema,
-        "demo_questions": [
-            "Top 5 highest paid employees?",
-            "Total salary cost by department",
-            "Which projects are active?",
-            "Average performance rating per employee",
-            "How many employees per department?",
-            "Employees assigned to multiple projects",
-        ]
+        "suggestions":    get_suggestions(n=3)
     }
 
 
 @app.get("/suggest", tags=["meta"])
 def suggest_endpoint():
-    """Return 6 AI-generated sample questions based on the uploaded schema."""
+    """Return 3 instant questions built from the uploaded schema. No AI call needed."""
     _require_uploaded_db()
     try:
-        schema = get_schema_string()
-        return {"suggestions": suggest_questions(schema, n=3)}
+        return {"suggestions": get_suggestions(n=3)}
     except Exception as e:
         return {"suggestions": [], "warning": str(e)}
 

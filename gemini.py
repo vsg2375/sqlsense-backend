@@ -5,7 +5,8 @@ import re
 import time
 import requests
 
-GEMINI_MODEL = "gemini-2.5-flash"
+GEMINI_MODEL = "gemini-3.1-flash-lite"
+
 def _get_url() -> str:
     key = os.environ.get("GEMINI_API_KEY", "")
     return (
@@ -190,21 +191,38 @@ CORRECTED SQL:"""
 
 
 def suggest_questions(schema: str, n: int = 3) -> list[str]:
-    prompt = f"""You are helping users explore an e-commerce SQLite database.
+    """
+    Generate n sample questions using Gemini with a minimal prompt.
+    Falls back to empty list — caller handles fallback via get_suggestions().
+    """
+    # Extract only table names — absolute minimum context
+    table_names = [
+        line.split()[1]
+        for line in schema.splitlines()
+        if line.startswith("TABLE") and len(line.split()) > 1
+    ]
+    tables_str = ", ".join(table_names)
 
-DATABASE SCHEMA:
-{schema}
+    # Ultra-short prompt — leaves maximum token budget for output
+    prompt = f"Tables: {tables_str}\nWrite {n} questions ending with ? each on a new line:"
 
-Generate exactly {n} interesting plain-English questions a business analyst might ask.
-Cover: rankings, totals, trends, comparisons, filters.
-Return each on its own line numbered 1-{n}. No SQL, no extra text.
+    try:
+        raw = _call_gemini(prompt, temperature=0.5, max_tokens=200)
+    except Exception:
+        return []
 
-QUESTIONS:"""
-
-    raw = _call_gemini(prompt, temperature=0.7, max_tokens=300)
     questions = []
     for line in raw.splitlines():
-        match = re.match(r"^\d+[\.\)]\s+(.+)", line.strip())
-        if match:
-            questions.append(match.group(1).strip())
-    return questions[:n]
+        line = line.strip()
+        # Strip numbering like "1." "2)" "- "
+        line = re.sub(r"^[\d]+[.)]\s*", "", line).strip()
+        line = re.sub(r"^[-•*]\s*", "", line).strip()
+        if len(line) < 5:
+            continue
+        if not line.endswith("?"):
+            line += "?"
+        questions.append(line)
+        if len(questions) >= n:
+            break
+
+    return questions
