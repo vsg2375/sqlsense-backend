@@ -5,7 +5,8 @@ import re
 import time
 import requests
 
-GEMINI_MODEL = "gemini-3.1-flash-lite"
+# ── Model ─────────────────────────────────────────────────────────────────────
+GEMINI_MODEL = "gemini-2.5-flash"
 
 def _get_url() -> str:
     key = os.environ.get("GEMINI_API_KEY", "")
@@ -14,45 +15,40 @@ def _get_url() -> str:
         f"{GEMINI_MODEL}:generateContent?key={key}"
     )
 
+# ── Few-shot examples (generic — not tied to any specific schema) ─────────────
 _FEW_SHOT_EXAMPLES = """
 EXAMPLE 1
-Question: How many customers are there?
-SQL: SELECT COUNT(*) AS total_customers FROM customers;
+Question: How many rows are in the employees table?
+SQL: SELECT COUNT(*) AS total_employees FROM employees;
 
 EXAMPLE 2
-Question: Show me all products in the Electronics category with their prices.
-SQL: SELECT name, price FROM products WHERE category = 'Electronics' ORDER BY price DESC;
+Question: Show top 5 records by salary.
+SQL: SELECT * FROM employees ORDER BY salary DESC LIMIT 5;
 
 EXAMPLE 3
-Question: What are the top 3 customers by total revenue?
-SQL: SELECT c.name, ROUND(SUM(o.total_amount), 2) AS total_revenue
-     FROM customers c
-     JOIN orders o ON c.customer_id = o.customer_id
-     WHERE o.status = 'completed'
-     GROUP BY c.customer_id, c.name
-     ORDER BY total_revenue DESC
-     LIMIT 3;
+Question: What is the total revenue grouped by category?
+SQL: SELECT category, ROUND(SUM(revenue), 2) AS total_revenue
+     FROM sales
+     GROUP BY category
+     ORDER BY total_revenue DESC;
 
 EXAMPLE 4
-Question: Show total sales per product category this month.
-SQL: SELECT p.category, ROUND(SUM(oi.quantity * oi.unit_price), 2) AS revenue
-     FROM order_items oi
-     JOIN products p ON oi.product_id = p.product_id
-     JOIN orders o ON oi.order_id = o.order_id
-     WHERE strftime('%Y-%m', o.ordered_at) = strftime('%Y-%m', 'now')
-       AND o.status = 'completed'
-     GROUP BY p.category
-     ORDER BY revenue DESC;
+Question: Show records from the last 30 days.
+SQL: SELECT * FROM orders
+     WHERE order_date >= DATE('now', '-30 days')
+     ORDER BY order_date DESC;
 
 EXAMPLE 5
-Question: Which orders were placed in the last 30 days?
-SQL: SELECT o.order_id, c.name, o.total_amount, o.ordered_at, o.status
-     FROM orders o
-     JOIN customers c ON o.customer_id = c.customer_id
-     WHERE o.ordered_at >= DATE('now', '-30 days')
-     ORDER BY o.ordered_at DESC;
+Question: Which department has the most employees?
+SQL: SELECT department, COUNT(*) AS headcount
+     FROM employees
+     GROUP BY department
+     ORDER BY headcount DESC
+     LIMIT 1;
 """.strip()
 
+
+# ── Core API caller ───────────────────────────────────────────────────────────
 
 def _call_gemini(
     prompt: str,
@@ -60,11 +56,12 @@ def _call_gemini(
     max_tokens: int = 1024,
     _attempt: int = 1,
 ) -> str:
+    """Call Gemini REST API. Retries once after 20s on per-minute rate limit."""
     api_key = os.environ.get("GEMINI_API_KEY", "")
     if not api_key:
         raise RuntimeError(
             "GEMINI_API_KEY is not set. "
-            "In PowerShell run: $env:GEMINI_API_KEY = 'your_key_here'"
+            "Run: $env:GEMINI_API_KEY = 'your_key_here' in PowerShell."
         )
 
     payload = {
@@ -90,14 +87,13 @@ def _call_gemini(
         raise RuntimeError(f"Could not reach Gemini API: {e}")
 
     if response.status_code == 429:
-        if _attempt <= 3:
-            wait = _attempt * 30   # 30s, 60s, 90s
-            print(f"[gemini] Rate limited (429) — waiting {wait}s then retrying (attempt {_attempt}/3)...")
-            time.sleep(wait)
-            return _call_gemini(prompt, temperature, max_tokens, _attempt=_attempt + 1)
+        if _attempt == 1:
+            print("[gemini] Rate limited — waiting 20s and retrying once...")
+            time.sleep(20)
+            return _call_gemini(prompt, temperature, max_tokens, _attempt=2)
         raise RuntimeError(
-            "Gemini rate limit hit. Tried 3 times with backoff. "
-            "Wait a few minutes and try again."
+            "Gemini rate limit hit. "
+            "Check quota at https://aistudio.google.com/app/apikey"
         )
 
     if response.status_code != 200:
@@ -106,7 +102,6 @@ def _call_gemini(
         )
 
     data = response.json()
-
     if data.get("candidates", [{}])[0].get("finishReason", "") == "SAFETY":
         raise RuntimeError("Gemini blocked this request due to safety filters.")
 
@@ -116,7 +111,10 @@ def _call_gemini(
         raise RuntimeError(f"Unexpected Gemini response structure: {data}") from e
 
 
+# ── SQL extractor ─────────────────────────────────────────────────────────────
+
 def _extract_sql(raw: str) -> str:
+    """Strip markdown fences and prose, return clean SQL only."""
     cleaned = re.sub(r"```(?:sql)?", "", raw, flags=re.IGNORECASE)
     cleaned = cleaned.replace("```", "").strip()
 
@@ -135,26 +133,30 @@ def _extract_sql(raw: str) -> str:
     return sql
 
 
+# ── Public functions ──────────────────────────────────────────────────────────
+
 def generate_sql(schema: str, question: str) -> str:
-    prompt = f"""You are an expert SQLite query writer for an e-commerce analytics app.
+    """Generate a SQLite SELECT query from plain English using the uploaded schema."""
+    prompt = f"""You are an expert SQLite query writer.
+The user has uploaded their own database. Use ONLY the schema provided below.
 
 DATABASE SCHEMA:
 {schema}
 
-SQLITE RULES:
-- Write exactly ONE valid SQLite SELECT query. No DDL, no multiple statements.
-- Use ONLY table and column names from the schema — never invent names.
+SQLITE RULES (strictly follow):
+- Write exactly ONE valid SQLite SELECT query.
+- Use ONLY table and column names from the schema above — never invent names.
 - Date arithmetic: DATE('now'), DATE('now','-30 days'), strftime('%Y-%m', col).
   Never use NOW(), CURDATE(), INTERVAL.
-- Use ROUND(value, 2) for monetary amounts.
-- Always GROUP BY when using aggregates with other columns.
+- Use ROUND(value, 2) for decimal/monetary amounts.
+- Always GROUP BY when using aggregates alongside other columns.
 - For "last month": strftime('%Y-%m', col) = strftime('%Y-%m', DATE('now','-1 month')).
 - For "this month": strftime('%Y-%m', col) = strftime('%Y-%m', 'now').
-- For "top N": always ORDER BY ... DESC LIMIT N.
-- Do NOT use: ILIKE, ::cast, window functions, FETCH FIRST.
-- Return ONLY the raw SQL — no explanation, no markdown, no comments.
+- For "top N": always add ORDER BY ... DESC LIMIT N.
+- Do NOT use: ILIKE, ::cast, window functions (ROW_NUMBER/RANK), FETCH FIRST.
+- Return ONLY the raw SQL — no explanation, no markdown fences, no comments.
 
-EXAMPLES:
+GENERIC EXAMPLES (these use different table names — follow the pattern, not the names):
 {_FEW_SHOT_EXAMPLES}
 
 QUESTION: {question}
@@ -165,6 +167,7 @@ SQL QUERY:"""
 
 
 def correct_sql(schema: str, question: str, bad_sql: str, error: str, attempt: int = 1) -> str:
+    """Fix a failing SQL query given its error message."""
     retry_note = (
         "\nNOTE: A previous correction attempt also failed. Try a completely different approach.\n"
         if attempt > 1 else ""
@@ -183,46 +186,9 @@ SQLITE ERROR:
 {error}
 
 Fix the SQL so it runs without errors on SQLite 3.x.
+Use ONLY table and column names from the schema above.
 Return ONLY the corrected raw SQL — no explanation, no fences.
 
 CORRECTED SQL:"""
 
     return _extract_sql(_call_gemini(prompt, temperature=0.1, max_tokens=1024))
-
-
-def suggest_questions(schema: str, n: int = 3) -> list[str]:
-    """
-    Generate n sample questions using Gemini with a minimal prompt.
-    Falls back to empty list — caller handles fallback via get_suggestions().
-    """
-    # Extract only table names — absolute minimum context
-    table_names = [
-        line.split()[1]
-        for line in schema.splitlines()
-        if line.startswith("TABLE") and len(line.split()) > 1
-    ]
-    tables_str = ", ".join(table_names)
-
-    # Ultra-short prompt — leaves maximum token budget for output
-    prompt = f"Tables: {tables_str}\nWrite {n} questions ending with ? each on a new line:"
-
-    try:
-        raw = _call_gemini(prompt, temperature=0.5, max_tokens=200)
-    except Exception:
-        return []
-
-    questions = []
-    for line in raw.splitlines():
-        line = line.strip()
-        # Strip numbering like "1." "2)" "- "
-        line = re.sub(r"^[\d]+[.)]\s*", "", line).strip()
-        line = re.sub(r"^[-•*]\s*", "", line).strip()
-        if len(line) < 5:
-            continue
-        if not line.endswith("?"):
-            line += "?"
-        questions.append(line)
-        if len(questions) >= n:
-            break
-
-    return questions
